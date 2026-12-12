@@ -11,7 +11,7 @@
 --   ahMail    = { { t, kind, subject, item, itemId, n, player, bid, buyout, deposit, cut, money } },
 --   ahActions = { { t, action, item, itemName, n, bid, buyout, unit, duration, auction } },
 --   snapshots = { { t, where = "bags" | "bank" | "mail", items = { [itemID] = count }, money } },
---   inboxKnown = { { key, arrival } },               -- internal: mails already recorded
+--   inboxKnown = { { key, arrival, idx } },          -- internal: mails already recorded (idx into ahMail)
 -- } } }
 -- Times are server time (Unix seconds). Mail arrival times are estimated from days left.
 
@@ -184,6 +184,19 @@ local function readMail(i)
     }
 end
 
+local function mailKey(subject, bid, buyout, deposit, cut)
+    return table.concat({ tostring(subject), tostring(bid), tostring(buyout), tostring(deposit), tostring(cut) }, "|")
+end
+
+-- inboxKnown keys from version 1 also held money and count: rebuild them so mails still in the
+-- inbox are recognised instead of recorded again
+local function migrateInboxKnown()
+    for _, known in ipairs(char.inboxKnown) do
+        local p = { strsplit("|", known.key) }
+        if #p == 7 then known.key = mailKey(p[1], p[3], p[4], p[5], p[6]) end
+    end
+end
+
 local function scanInbox()
     local n = GetInboxNumItems() or 0
     local t = now()
@@ -202,16 +215,25 @@ local function scanInbox()
         end
         if mail.isAH and mail.daysLeft then
             local arrival = t - math.floor((AH_MAIL_DAYS - mail.daysLeft) * 86400)
-            local key = table.concat({ tostring(mail.subject), tostring(mail.money), tostring(mail.bid),
-                tostring(mail.buyout), tostring(mail.deposit), tostring(mail.cut), tostring(mail.n) }, "|")
+            -- only values that never change: money and attachments disappear once you take them
+            local key = mailKey(mail.subject, mail.bid, mail.buyout, mail.deposit, mail.cut)
             local found = false
             for idx, known in ipairs(char.inboxKnown) do
                 if not used[idx] and known.key == key and math.abs(known.arrival - arrival) <= ARRIVAL_TOLERANCE then
-                    used[idx] = true; found = true; break
+                    used[idx] = true; found = true
+                    -- fill in what wasn't loaded the first time (the other player's name arrives late)
+                    local rec = known.idx and char.ahMail[known.idx]
+                    if rec then
+                        if (not rec.player or rec.player == "") and mail.player and mail.player ~= "" then
+                            rec.player = mail.player
+                        end
+                        if (not rec.money or rec.money == 0) and mail.money and mail.money > 0 then rec.money = mail.money end
+                    end
+                    break
                 end
             end
             if not found then
-                table.insert(char.inboxKnown, { key = key, arrival = arrival })
+                table.insert(char.inboxKnown, { key = key, arrival = arrival, idx = #char.ahMail + 1 })
                 used[#char.inboxKnown] = true
                 table.insert(char.ahMail, {
                     t = arrival, kind = mail.kind, subject = mail.subject, item = mail.item, itemId = mail.itemId,
@@ -411,6 +433,7 @@ frame:SetScript("OnEvent", function(_, event, arg1)
             for _, f in ipairs({ "ledger", "ahMail", "ahActions", "snapshots", "inboxKnown" }) do
                 char[f] = char[f] or {}
             end
+            if (char.mailKeyVersion or 1) < 2 then migrateInboxKnown(); char.mailKeyVersion = 2 end
             char.faction = UnitFactionGroup("player")
             -- gold that changed while the addon wasn't running (e.g. addon disabled)
             local m = GetMoney()
