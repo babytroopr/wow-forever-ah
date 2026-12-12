@@ -78,3 +78,12 @@ deposits and purchases, trades, flights, training, quests, loot), auction house 
 cancels, the auction house mails you receive (sales, purchases, expiries, cancellations, with
 price, deposit, cut and the other player), and what you hold in bags, bank and mail. Per character,
 in the game's SavedVariables (`WowahLedgerDB`). `/wl` opens a summary window: gold in and out by category for today, 7 and 30 days.
+
+## In-game addon: `addons/WowahLoot`
+
+Records every loot window: where you were (map position, zone), what the loot came from (creature,
+herb or ore node, chest, container, fishing; with the creature's ID, and name and level when it's
+your target), the spell that opened it (Skinning, Mining, …), each item and the coin. Also records
+every item you receive through a chat message (loot, quest rewards and other pushed items,
+crafting) and which window was open. Per character, in the game's SavedVariables (`WowahLootDB`);
+`/wloot` shows the counts.

@@ -1,0 +1,8 @@
+## Interface: 16001
+## Title: Wowah Loot
+## Notes: Records what you loot: each loot window with its source (creature, node, container, fishing), where it was, the items and coin, plus every item you receive.
+## Author: babytroopr
+## Version: 0.1.0
+## SavedVariables: WowahLootDB
+
+WowahLoot.lua
