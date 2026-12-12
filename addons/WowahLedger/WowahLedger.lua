@@ -349,9 +349,45 @@ local WINDOWS = {
     GOSSIP_SHOW = { "gossip", true }, GOSSIP_CLOSED = { "gossip", false },
 }
 
+-- The newer, general open/close events. Some windows (e.g. the mailbox) don't send their own
+-- "closed" event on this client, so these are the reliable source where they exist.
+local INTERACTION = {}
+if Enum and Enum.PlayerInteractionType then
+    local names = { Merchant = "vendor", MailInfo = "mail", Auctioneer = "auction", TradePartner = "trade",
+                    Trainer = "trainer", TaxiNode = "taxi", Banker = "bank", Gossip = "gossip" }
+    for name, win in pairs(names) do
+        local value = Enum.PlayerInteractionType[name]
+        if value then INTERACTION[value] = win end
+    end
+end
+
 local tradePartner
+
+-- Only one NPC window can be open at a time: opening one closes any other in our bookkeeping,
+-- so a missed "closed" event can't leave a stale window behind.
+local function setWindow(win, isOpen)
+    if isOpen then
+        if open[win] then return false end
+        for other in pairs(open) do closedAt[other] = GetTime() end
+        wipe(open)
+        open[win] = true
+        if win == "trade" then tradePartner = UnitName("NPC") end
+        if win == "bank" then snapshotBank(); snapshotBags() end
+        if win == "mail" then scanInbox() end
+        return true
+    elseif open[win] then
+        open[win] = nil
+        closedAt[win] = GetTime()
+    end
+    return false
+end
+
 local frame = CreateFrame("Frame")
 for event in pairs(WINDOWS) do frame:RegisterEvent(event) end
+if next(INTERACTION) then
+    frame:RegisterEvent("PLAYER_INTERACTION_MANAGER_FRAME_SHOW")
+    frame:RegisterEvent("PLAYER_INTERACTION_MANAGER_FRAME_HIDE")
+end
 for _, e in ipairs({ "ADDON_LOADED", "PLAYER_ENTERING_WORLD", "PLAYER_MONEY", "PLAYER_LOGOUT",
                      "MAIL_INBOX_UPDATE", "BAG_UPDATE_DELAYED" }) do frame:RegisterEvent(e) end
 
@@ -388,11 +424,12 @@ frame:SetScript("OnEvent", function(_, event, arg1)
 
     local w = WINDOWS[event]
     if w then
-        open[w[1]] = w[2] or nil
-        if not w[2] then closedAt[w[1]] = GetTime() end
-        if event == "TRADE_SHOW" then tradePartner = UnitName("NPC") end
-        if event == "BANKFRAME_OPENED" then snapshotBank(); snapshotBags() end
-        if event == "MAIL_SHOW" then scanInbox() end
+        setWindow(w[1], w[2])
+        return
+    end
+    if event == "PLAYER_INTERACTION_MANAGER_FRAME_SHOW" or event == "PLAYER_INTERACTION_MANAGER_FRAME_HIDE" then
+        local win = INTERACTION[arg1]
+        if win then setWindow(win, event == "PLAYER_INTERACTION_MANAGER_FRAME_SHOW") end
         return
     end
 
