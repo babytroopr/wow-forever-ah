@@ -1,9 +1,12 @@
-"""Copy snapshots collected by GitHub Actions to this PC.
+"""Copy snapshots collected in the cloud to this PC.
 
-Each cloud run uploads one raw snapshot folder as a workflow artifact named "snapshot-<id>".
-`sync` downloads every such artifact that isn't on disk yet, unpacks it into <data>/raw/<id>/
-(the same layout `fetch` writes), and then deletes the artifact on GitHub. An artifact is only
-deleted once its snapshot is safely on disk (or was there already).
+Two places, both copied into <data>/raw/<id>/ (the same layout `fetch` writes):
+- Google Drive (normal case): each cloud run uploads one raw snapshot folder to
+  <drive_remote>/raw/<id>/, manifest.json last. `sync_drive` copies every complete folder that
+  isn't on disk yet, using rclone. Drive keeps its copy as an off-site archive.
+- GitHub artifacts (fallback, when a Drive upload failed): named "snapshot-<id>", kept 1 day.
+  `sync` downloads and unpacks them, then deletes them on GitHub, but only once the snapshot is
+  safely on disk (or was there already).
 
 No Blizzard access and no parsing: this only moves files.
 """
@@ -11,7 +14,9 @@ No Blizzard access and no parsing: this only moves files.
 from __future__ import annotations
 
 import io
+import re
 import shutil
+import subprocess
 import time
 import zipfile
 from dataclasses import dataclass
@@ -128,6 +133,62 @@ def sync(gh: GitHubArtifacts, settings: Settings, *, log=print) -> SyncResult:
         except Exception as e:  # keep the artifact; try again next time
             result.failed.append(a.snapshot)
             log(f"  {a.snapshot}: {e}")
-    log(f"Sync: {len(result.downloaded)} downloaded, {len(result.already_had)} already on disk, "
+    log(f"Artifact sync: {len(result.downloaded)} downloaded, {len(result.already_had)} already on disk, "
+        f"{len(result.failed)} failed" + (f" ({', '.join(result.downloaded)})" if result.downloaded else ""))
+    return result
+
+
+# --- Google Drive (via rclone) ---
+
+SNAPSHOT_RE = re.compile(r"^\d{8}T\d{6}Z$")
+
+
+class DriveStore:
+    """Snapshot folders on Google Drive, reached through the rclone program.
+
+    The Drive key lives in rclone's config file; this class never reads it.
+    """
+
+    def __init__(self, remote: str, config: Path, exe: str = "rclone", *, run=subprocess.run):
+        self._remote = remote.rstrip("/")
+        self._base = [exe, "--config", str(config), "-q", "--retries", "5"]
+        self._run = run
+
+    def _rclone(self, *args: str) -> str:
+        r = self._run([*self._base, *args], capture_output=True, text=True)
+        if r.returncode != 0:
+            raise RuntimeError(f"rclone {args[0]} failed: {(r.stderr or '').strip()[:300]}")
+        return r.stdout
+
+    def list_snapshots(self) -> list[str]:
+        out = self._rclone("lsf", "--dirs-only", f"{self._remote}/raw")
+        return sorted(n.strip().rstrip("/") for n in out.splitlines()
+                      if SNAPSHOT_RE.match(n.strip().rstrip("/")))
+
+    def download(self, snapshot: str, dest: Path) -> None:
+        self._rclone("copy", f"{self._remote}/raw/{snapshot}", str(dest))
+
+
+def sync_drive(drive: DriveStore, settings: Settings, *, log=print) -> SyncResult:
+    result = SyncResult([], [], [])
+    for snap in drive.list_snapshots():
+        final = settings.raw_dir(snap)
+        if (final / "manifest.json").exists():
+            result.already_had.append(snap)
+            continue
+        tmp = final.with_name(final.name + ".partial")
+        try:
+            shutil.rmtree(tmp, ignore_errors=True)
+            drive.download(snap, tmp)
+            if not (tmp / "manifest.json").exists():  # upload still in progress; next time
+                shutil.rmtree(tmp, ignore_errors=True)
+                continue
+            tmp.rename(final)
+            result.downloaded.append(snap)
+        except Exception as e:  # try again next time
+            shutil.rmtree(tmp, ignore_errors=True)
+            result.failed.append(snap)
+            log(f"  {snap}: {e}")
+    log(f"Drive sync: {len(result.downloaded)} downloaded, {len(result.already_had)} already on disk, "
         f"{len(result.failed)} failed" + (f" ({', '.join(result.downloaded)})" if result.downloaded else ""))
     return result

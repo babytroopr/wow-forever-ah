@@ -1,5 +1,5 @@
 # Run by a Windows scheduled task every 15 minutes.
-#  1. wowah sync:  copy snapshots that GitHub Actions collected (e.g. overnight) to the data folder
+#  1. wowah sync:  copy snapshots collected in the cloud (Google Drive, fallback artifacts) to the data folder
 #  2. wowah fetch: fetch the current snapshot locally too (fallback if a cloud run was missed)
 #  3. optional local hook: scripts\after-collect.ps1, if present (e.g. your own processing)
 # Output is appended to a monthly log in <data>\logs (default E:\wow-forever-ah\logs).

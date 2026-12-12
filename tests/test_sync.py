@@ -89,3 +89,56 @@ def test_sync_keeps_artifact_when_download_fails(settings):
     assert fake.deleted == []
     assert settings.snapshots() == []
     assert not any(settings.data_dir.joinpath("raw").glob("*.partial"))
+
+
+# --- Google Drive (rclone is faked: no program, no network) ---
+
+class FakeRclone:
+    """Pretends to be rclone over a dict {snapshot: {filename: bytes}}."""
+
+    def __init__(self, folders: dict[str, dict[str, bytes]], fail: set[str] = frozenset()):
+        self.folders = folders
+        self.fail = fail
+        self.calls: list[list[str]] = []
+
+    def __call__(self, cmd, capture_output, text):
+        import subprocess
+        self.calls.append(cmd)
+        args = cmd[cmd.index("5") + 1:]  # after the common "--retries 5"
+        if args[0] == "lsf":
+            names = [f"{n}/" for n in self.folders] + ["notes/"]  # a stray folder is ignored
+            return subprocess.CompletedProcess(cmd, 0, "\n".join(names), "")
+        if args[0] == "copy":
+            snap = args[1].rsplit("/", 1)[1]
+            if snap in self.fail:
+                return subprocess.CompletedProcess(cmd, 1, "", "network down")
+            dest = Path(args[2]); dest.mkdir(parents=True, exist_ok=True)
+            for name, data in self.folders[snap].items():
+                (dest / name).write_bytes(data)
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        raise AssertionError(args)
+
+
+def test_sync_drive_copies_new_complete_snapshots_only(tmp_path):
+    s = Settings("id", "secret", data_dir=tmp_path)
+    s.raw_dir("20261212T113704Z").mkdir(parents=True)
+    (s.raw_dir("20261212T113704Z") / "manifest.json").write_text("{}")  # already on disk
+    fake = FakeRclone({
+        "20261212T113704Z": {"manifest.json": b"{}"},
+        "20261212T123704Z": {"manifest.json": b"{}", "index.json.gz": b"x"},  # new
+        "20261212T133704Z": {"index.json.gz": b"x"},                          # still uploading
+        "20261212T143704Z": {"manifest.json": b"{}"},                         # copy fails
+    }, fail={"20261212T143704Z"})
+    drive = sync.DriveStore("gdrive:wow-forever-ah", tmp_path / "rclone.conf", run=fake)
+
+    r = sync.sync_drive(drive, s, log=lambda *_: None)
+
+    assert r.downloaded == ["20261212T123704Z"]
+    assert r.already_had == ["20261212T113704Z"]
+    assert r.failed == ["20261212T143704Z"]
+    assert (s.raw_dir("20261212T123704Z") / "index.json.gz").read_bytes() == b"x"
+    assert s.snapshots() == ["20261212T113704Z", "20261212T123704Z"]
+    assert not list((tmp_path / "raw").glob("*.partial"))  # no half folders left behind
+    assert all("--config" in c for c in fake.calls)
+    # Drive is an archive: sync never deletes there
+    assert not any(c[c.index("5") + 1] in ("delete", "purge", "move") for c in fake.calls)

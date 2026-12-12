@@ -25,6 +25,9 @@ class Settings:
     data_dir: Path = DEFAULT_DATA_DIR
     github_repo: str | None = None   # "owner/name": where cloud snapshots are buffered as artifacts
     github_token: str | None = None  # fine-grained token, Actions read/write on that repo only
+    drive_remote: str = "gdrive:wow-forever-ah"  # rclone remote:folder where the cloud stores snapshots
+    rclone_config: Path = Path.home() / ".config" / "rclone" / "rclone.conf"  # holds the Drive key
+    rclone_exe: str = "rclone"
 
     @property
     def locale(self) -> str:
@@ -66,4 +69,10 @@ def load_settings(**overrides) -> Settings:
         overrides.setdefault("data_dir", Path(data_dir))
     overrides.setdefault("github_repo", os.environ.get("WOWAH_GITHUB_REPO"))
     overrides.setdefault("github_token", os.environ.get("WOWAH_GITHUB_TOKEN"))
+    if remote := os.environ.get("WOWAH_DRIVE_REMOTE"):
+        overrides.setdefault("drive_remote", remote)
+    if conf := os.environ.get("WOWAH_RCLONE_CONFIG"):
+        overrides.setdefault("rclone_config", Path(conf))
+    if exe := os.environ.get("WOWAH_RCLONE"):
+        overrides.setdefault("rclone_exe", exe)
     return Settings(client_id=client_id, client_secret=client_secret, **overrides)
