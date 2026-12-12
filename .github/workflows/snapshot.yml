@@ -64,19 +64,20 @@ jobs:
         if: steps.seen.outputs.cache-hit != 'true'
         continue-on-error: true
         env:
-          RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
+          DRIVE_KEY_CONF: ${{ secrets.RCLONE_CONF }}
           DRIVE: gdrive:wow-forever-ah/raw/${{ env.SNAPSHOT }}
-          RCLONE_VERSION: v1.76.1
+          # not RCLONE_*: rclone reads every RCLONE_* environment variable as one of its own flags
+          RC_VERSION: v1.76.1
           # rclone-v1.76.1-linux-amd64.zip, from downloads.rclone.org and github.com/rclone (they match)
-          RCLONE_SHA256: 76e009a1d5d9325eeec3f9e0f6140c48f7b06a8cc66cec4d8ce8f1024ffa6c31
+          RC_SHA256: 76e009a1d5d9325eeec3f9e0f6140c48f7b06a8cc66cec4d8ce8f1024ffa6c31
         run: |
-          test -n "$RCLONE_CONF" || { echo "::error::Secret RCLONE_CONF is not set"; exit 1; }
+          test -n "$DRIVE_KEY_CONF" || { echo "::error::Secret RCLONE_CONF is not set"; exit 1; }
           cd "$RUNNER_TEMP"
-          curl -fsSLo rclone.zip "https://downloads.rclone.org/$RCLONE_VERSION/rclone-$RCLONE_VERSION-linux-amd64.zip"
-          echo "$RCLONE_SHA256  rclone.zip" | sha256sum -c --quiet
+          curl -fsSLo rclone.zip "https://downloads.rclone.org/$RC_VERSION/rclone-$RC_VERSION-linux-amd64.zip"
+          echo "$RC_SHA256  rclone.zip" | sha256sum -c --quiet
           unzip -qj rclone.zip '*/rclone' -d bin
           trap 'rm -f rclone.conf' EXIT
-          (umask 077; printf '%s\n' "$RCLONE_CONF" > rclone.conf)
+          (umask 077; printf '%s\n' "$DRIVE_KEY_CONF" > rclone.conf)
           rc() { bin/rclone --config rclone.conf -q --retries 5 "$@"; }
           # manifest.json last: the PC only takes folders that have one, so a half upload is never synced
           rc copy "$SNAPSHOT_DIR" "$DRIVE" --exclude manifest.json
