@@ -1,13 +1,11 @@
 [project]
 name = "wowah"
 version = "0.1.0"
-description = "WoW: Forever auction house snapshots: download, store, summarise"
+description = "WoW: Forever auction house snapshot collection"
 requires-python = ">=3.12"
 dependencies = [
     "httpx>=0.28",
-    "polars>=1.20",
     "python-dotenv>=1.0",
-    "tzdata>=2026.6",
 ]
 
 [project.scripts]

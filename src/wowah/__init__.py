@@ -1,10 +1,8 @@
-"""WoW: Forever auction house snapshots.
+"""WoW: Forever auction house snapshot collection.
 
-Pipeline (each stage reads the previous stage's files and writes its own):
+    fetch -> <data>/raw/<snapshot>/   exact API responses, gzipped, plus manifest.json
+    sync  -> <data>/raw/<snapshot>/   snapshots collected by GitHub Actions, copied home
 
-    fetch  -> <data>/raw/<snapshot>/        exact API responses, gzipped
-    parse  -> <data>/auctions/<snapshot>.parquet   one row per auction
-    names  -> <data>/items.parquet         item_id -> name (shared cache)
-    stats  -> <data>/stats/<snapshot>.parquet      per item and faction
-    export -> exports/<snapshot>.csv       stats + names, for Excel
+<snapshot> is Blizzard's update time (Last-Modified of the auction index), e.g. 20261212T073704Z.
+Processing the raw files is left to whoever uses the data.
 """

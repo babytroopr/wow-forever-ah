@@ -1,4 +1,4 @@
-"""sync (GitHub artifacts -> raw folders) and `run` processing several snapshots. No real network."""
+"""sync: GitHub artifacts -> raw folders. No real network."""
 
 from __future__ import annotations
 
@@ -10,10 +10,8 @@ from pathlib import Path
 import httpx
 import pytest
 
-from wowah import cli, sync
+from wowah import sync
 from wowah.config import Settings
-
-from test_pipeline import fake_blizzard, make_client
 
 
 def artifact_zip(snapshot: str, with_manifest: bool = True) -> bytes:
@@ -56,8 +54,7 @@ class FakeGitHub:
 
 @pytest.fixture
 def settings(tmp_path: Path) -> Settings:
-    return Settings(client_id="id", client_secret="secret", data_dir=tmp_path / "data",
-                    export_dir=tmp_path / "exports", github_repo="me/repo", github_token="tok")
+    return Settings(client_id="id", client_secret="secret", data_dir=tmp_path / "data", github_repo="me/repo", github_token="tok")
 
 
 def run_sync(settings, fake: FakeGitHub) -> sync.SyncResult:
@@ -92,21 +89,3 @@ def test_sync_keeps_artifact_when_download_fails(settings):
     assert fake.deleted == []
     assert settings.snapshots() == []
     assert not any(settings.data_dir.joinpath("raw").glob("*.partial"))
-
-
-def test_run_processes_every_unprocessed_snapshot(settings, monkeypatch, tmp_path):
-    # One snapshot arrives via the (fake) Blizzard fetch; copy it under an older ID to act as a synced one.
-    monkeypatch.setattr(cli, "load_settings", lambda: settings)
-    monkeypatch.setattr(cli, "_client", lambda s: make_client(fake_blizzard()))
-    cli.main(["fetch"])
-    import shutil
-    shutil.copytree(settings.raw_dir("20261212T073704Z"), settings.raw_dir("20261212T063704Z"))
-    cli.main(["run", "--names", "0"])
-    for snap in ("20261212T063704Z", "20261212T073704Z"):
-        assert settings.auctions_file(snap).exists()
-        assert settings.stats_file(snap).exists()
-        assert settings.export_file(snap).exists()
-    # nothing left to do: a second run writes nothing new
-    mtime = settings.export_file("20261212T073704Z").stat().st_mtime_ns
-    cli.main(["run", "--names", "0"])
-    assert settings.export_file("20261212T073704Z").stat().st_mtime_ns == mtime

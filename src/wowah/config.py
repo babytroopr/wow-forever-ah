@@ -23,7 +23,6 @@ class Settings:
     region: str = "eu"
     ruleset: int = 1  # 1 = PvP. Every ruleset returns the same AH data.
     data_dir: Path = DEFAULT_DATA_DIR
-    export_dir: Path = PROJECT_DIR / "exports"
     github_repo: str | None = None   # "owner/name": where cloud snapshots are buffered as artifacts
     github_token: str | None = None  # fine-grained token, Actions read/write on that repo only
 
@@ -44,19 +43,6 @@ class Settings:
     # --- where each stage keeps its files ---
     def raw_dir(self, snapshot: str) -> Path:
         return self.data_dir / "raw" / snapshot
-
-    def auctions_file(self, snapshot: str) -> Path:
-        return self.data_dir / "auctions" / f"{snapshot}.parquet"
-
-    def stats_file(self, snapshot: str) -> Path:
-        return self.data_dir / "stats" / f"{snapshot}.parquet"
-
-    @property
-    def items_file(self) -> Path:
-        return self.data_dir / "items.parquet"
-
-    def export_file(self, snapshot: str) -> Path:
-        return self.export_dir / f"ah-{self.region}-ruleset{self.ruleset}-{snapshot}.csv"
 
     def snapshots(self) -> list[str]:
         """Complete raw snapshots on disk, oldest first."""

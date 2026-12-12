@@ -17,3 +17,7 @@ __pycache__/
 
 # Personal project notes stay local
 wow-forever-api-notes.md
+
+# Local-only work
+analysis/
+scripts/after-collect.ps1
