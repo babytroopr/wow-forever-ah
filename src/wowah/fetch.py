@@ -86,14 +86,24 @@ class FetchResult:
     path: Path
 
 
-def fetch_snapshot(client: BlizzardClient, settings: Settings, *, log=print) -> FetchResult:
-    ns = settings.namespace("dynamic")
-    index = client.get(f"/data/wow/ruleset/{settings.ruleset}/auctions/", ns)  # trailing slash required
+def _get_index(client: BlizzardClient, settings: Settings):
+    index = client.get(f"/data/wow/ruleset/{settings.ruleset}/auctions/",  # trailing slash required
+                       settings.namespace("dynamic"))
     if not index.ok:
         raise RuntimeError(f"Auction index returned HTTP {index.status}")
     if index.last_modified is None:
         raise RuntimeError("Auction index has no Last-Modified header; can't name the snapshot")
+    return index
 
+
+def peek_snapshot(client: BlizzardClient, settings: Settings) -> str:
+    """The ID of the snapshot Blizzard is serving now. Reads only the small index."""
+    return snapshot_id(_get_index(client, settings).last_modified)
+
+
+def fetch_snapshot(client: BlizzardClient, settings: Settings, *, log=print) -> FetchResult:
+    ns = settings.namespace("dynamic")
+    index = _get_index(client, settings)
     snap = snapshot_id(index.last_modified)
     final = settings.raw_dir(snap)
     if (final / "manifest.json").exists():

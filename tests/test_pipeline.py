@@ -201,3 +201,11 @@ def test_export_csv(settings):
     status = dict(table.select("item_id", "name_status").unique().rows())
     assert status == {2589: "ok", 7000: "not_found", 19019: "not_looked_up", 82800: "not_looked_up"}
     assert table.filter(pl.col("item_id") == 2589)["median_gold"][0] == 0.01
+
+
+def test_peek_reads_only_the_index(settings):
+    calls: list[str] = []
+    with make_client(fake_blizzard(calls)) as c:
+        assert fetch.peek_snapshot(c, settings) == "20261212T073704Z"
+    assert [p for p in calls if p != "/token"] == ["/data/wow/ruleset/1/auctions/"]
+    assert settings.snapshots() == []  # nothing written

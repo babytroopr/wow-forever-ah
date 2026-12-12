@@ -2,6 +2,7 @@
 
     wowah run      fetch, then parse/stats/names/export every snapshot not processed yet
     wowah fetch    download the current snapshot if it isn't on disk yet
+    wowah peek     print the ID of the snapshot Blizzard is serving now (reads only the index)
     wowah sync     copy snapshots collected by GitHub Actions to this PC, then delete them there
     wowah parse    raw -> auctions table   (--snapshot ID, --all to redo every snapshot)
     wowah stats    auctions -> stats       (--snapshot ID, --all)
@@ -86,7 +87,7 @@ def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="wowah", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
-    for name in ("run", "fetch", "sync", "parse", "stats", "names", "export", "list"):
+    for name in ("run", "fetch", "peek", "sync", "parse", "stats", "names", "export", "list"):
         sp = sub.add_parser(name)
         if name in ("parse", "stats", "export", "names"):
             sp.add_argument("--snapshot", help="snapshot ID, e.g. 20261212T073704Z (default: latest)")
@@ -102,6 +103,11 @@ def main(argv: list[str] | None = None) -> None:
     if args.cmd == "list":
         for snap in s.snapshots():
             print(snap, "parsed" if s.auctions_file(snap).exists() else "")
+        return
+
+    if args.cmd == "peek":
+        with _client(s) as c:
+            print(fetch.peek_snapshot(c, s))
         return
 
     if args.cmd == "fetch":

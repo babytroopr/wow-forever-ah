@@ -1,6 +1,8 @@
 # Downloads one auction house snapshot and keeps it as a workflow artifact for 1 day.
-# Triggered hourly at :40 by cron-job.org (workflow_dispatch). The home PC copies the
-# artifacts to its HDD with `wowah sync` and deletes them here.
+# Triggered every 30 minutes by cron-job.org (workflow_dispatch). Blizzard updates about
+# hourly, so most hours are seen twice: a tiny marker in the Actions cache ("seen-<id>")
+# records which snapshots were already saved, and a repeat run stops after reading the index.
+# The home PC copies the artifacts to its HDD with `wowah sync` and deletes them here.
 name: snapshot
 
 on:
@@ -13,6 +15,10 @@ concurrency:
   group: snapshot
   cancel-in-progress: false
 
+env:
+  BLIZZARD_CLIENT_ID: ${{ secrets.BLIZZARD_CLIENT_ID }}
+  BLIZZARD_CLIENT_SECRET: ${{ secrets.BLIZZARD_CLIENT_SECRET }}
+
 jobs:
   fetch:
     runs-on: ubuntu-latest
@@ -24,21 +30,45 @@ jobs:
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
+      - name: Which snapshot is Blizzard serving?
+        id: peek
+        run: echo "snapshot=$(uv run --frozen --no-dev wowah peek)" >> "$GITHUB_OUTPUT"
+
+      - name: Already saved?
+        id: seen
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .seen
+          key: seen-${{ steps.peek.outputs.snapshot }}
+          lookup-only: true
+
+      - name: Skip (no new data)
+        if: steps.seen.outputs.cache-hit == 'true'
+        run: echo "Snapshot ${{ steps.peek.outputs.snapshot }} was already saved; nothing to do."
+
       - name: Fetch snapshot
+        if: steps.seen.outputs.cache-hit != 'true'
         env:
-          BLIZZARD_CLIENT_ID: ${{ secrets.BLIZZARD_CLIENT_ID }}
-          BLIZZARD_CLIENT_SECRET: ${{ secrets.BLIZZARD_CLIENT_SECRET }}
           WOWAH_DATA_DIR: ${{ runner.temp }}/wowah
         run: |
           uv run --frozen --no-dev wowah fetch
           snap=$(ls "$WOWAH_DATA_DIR/raw")
           echo "SNAPSHOT=$snap" >> "$GITHUB_ENV"
           echo "SNAPSHOT_DIR=$WOWAH_DATA_DIR/raw/$snap" >> "$GITHUB_ENV"
+          mkdir -p .seen && touch ".seen/$snap"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.seen.outputs.cache-hit != 'true'
         with:
           name: snapshot-${{ env.SNAPSHOT }}
           path: ${{ env.SNAPSHOT_DIR }}
           retention-days: 1
           compression-level: 0 # files are already gzipped
           if-no-files-found: error
+
+      - name: Remember this snapshot
+        if: steps.seen.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .seen
+          key: seen-${{ env.SNAPSHOT }}
