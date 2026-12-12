@@ -70,3 +70,11 @@ Records, each time you open a vendor: the vendor (NPC ID, name, map position), e
 your reputation standings, since they change the prices shown. No character or account names.
 Data stays in the game's SavedVariables (`WowahVendorsDB`); `/wv` shows what's recorded.
 Install by copying or linking the folder into `_forever_\Interface\AddOns\`.
+
+## In-game addon: `addons/WowahLedger`
+
+Records every change in your gold with what caused it (vendor buys and sells, repairs, mail, auction
+deposits and purchases, trades, flights, training, quests, loot), auction house posts, bids and
+cancels, the auction house mails you receive (sales, purchases, expiries, cancellations, with
+price, deposit, cut and the other player), and what you hold in bags, bank and mail. Per character,
+in the game's SavedVariables (`WowahLedgerDB`); `/wl` shows a 24-hour summary.

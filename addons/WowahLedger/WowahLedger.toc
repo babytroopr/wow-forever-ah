@@ -1,0 +1,8 @@
+## Interface: 16001
+## Title: Wowah Ledger
+## Notes: Records every change in your gold with its source, auction house posts, purchases and mail (sales, expiries), and what you hold in bags, bank and mail.
+## Author: babytroopr
+## Version: 0.1.0
+## SavedVariables: WowahLedgerDB
+
+WowahLedger.lua

@@ -1,0 +1,423 @@
+-- Wowah Ledger: records money movements, auction house activity and holdings.
+-- Gathering only: everything goes into the saved variable WowahLedgerDB, which the game writes to
+-- WTF\Account\<account>\SavedVariables\WowahLedger.lua on logout or /reload.
+--
+-- WowahLedgerDB = { version = 1, chars = { ["Name-Realm"] = {
+--   faction, money,                                  -- last known balance (copper)
+--   ledger    = { { t, d, m, ctx, k, item, n, info } },-- every gold change: d = change, m = balance after,
+--                                                    -- ctx = open window (vendor, mail, auction, trade,
+--                                                    -- trainer, taxi, loot, quest, bank, gossip, other,
+--                                                    -- offline), k = specific action if known
+--   ahMail    = { { t, kind, subject, item, itemId, n, player, bid, buyout, deposit, cut, money } },
+--   ahActions = { { t, action, item, itemName, n, bid, buyout, unit, duration, auction } },
+--   snapshots = { { t, where = "bags" | "bank" | "mail", items = { [itemID] = count }, money } },
+--   inboxKnown = { { key, arrival } },               -- internal: mails already recorded
+-- } } }
+-- Times are server time (Unix seconds). Mail arrival times are estimated from days left.
+
+local ADDON = ...
+local PENDING_SECONDS = 5   -- how long a recorded action waits for its gold change
+local GRACE_SECONDS = 3     -- a window that just closed still explains a gold change
+local AH_MAIL_DAYS = 30     -- auction house mail expires after 30 days
+local ARRIVAL_TOLERANCE = 90
+
+local db, char
+local money
+local open, closedAt = {}, {}
+local pending = {}          -- queue of { kind, item, n, info, expires }
+
+local function now() return GetServerTime() end
+
+local function charKey()
+    local name = UnitName("player")
+    local realm = GetNormalizedRealmName and GetNormalizedRealmName() or GetRealmName()
+    return (name or "?") .. "-" .. (realm or "?")
+end
+
+local function itemIdFromLink(link)
+    return link and tonumber(link:match("item:(%d+)")) or nil
+end
+
+local function push(kind, item, n, info)
+    table.insert(pending, { kind = kind, item = item, n = n, info = info, expires = GetTime() + PENDING_SECONDS })
+end
+
+local function popPending()
+    local t = GetTime()
+    while pending[1] do
+        local p = table.remove(pending, 1)
+        if p.expires >= t then return p end
+    end
+end
+
+local CTX_ORDER = { "auction", "mail", "vendor", "trade", "trainer", "taxi", "bank", "quest", "loot", "gossip" }
+
+local function currentCtx()
+    for _, c in ipairs(CTX_ORDER) do if open[c] then return c end end
+    local best, bestT = nil, 0
+    for c, t in pairs(closedAt) do
+        if GetTime() - t <= GRACE_SECONDS and t > bestT then best, bestT = c, t end
+    end
+    return best or "other"
+end
+
+-- ---------- gold changes ----------
+
+local function recordMoney(ctx)
+    local m = GetMoney()
+    if not money then money = m return end
+    local d = m - money
+    money = m
+    char.money = m
+    if d == 0 then return end
+    local e = { t = now(), d = d, m = m, ctx = ctx or currentCtx() }
+    local p = popPending()
+    if p then e.k, e.item, e.n, e.info = p.kind, p.item, p.n, p.info end
+    table.insert(char.ledger, e)
+end
+
+-- ---------- holdings ----------
+
+local function containerSlots(bag)
+    if C_Container and C_Container.GetContainerNumSlots then return C_Container.GetContainerNumSlots(bag) or 0 end
+    return GetContainerNumSlots(bag) or 0
+end
+
+local function containerItem(bag, slot)
+    if C_Container and C_Container.GetContainerItemInfo then
+        local info = C_Container.GetContainerItemInfo(bag, slot)
+        if info then return info.itemID, info.stackCount end
+        return nil
+    end
+    local _, count, _, _, _, _, link, _, _, itemID = GetContainerItemInfo(bag, slot)
+    return itemID or itemIdFromLink(link), count
+end
+
+local function countBags(bags)
+    local items, any = {}, false
+    for _, bag in ipairs(bags) do
+        for slot = 1, containerSlots(bag) do
+            local id, count = containerItem(bag, slot)
+            if id then items[id] = (items[id] or 0) + (count or 1); any = true end
+        end
+    end
+    return items, any
+end
+
+local function sameItems(a, b)
+    if not a or not b then return false end
+    for k, v in pairs(a) do if b[k] ~= v then return false end end
+    for k in pairs(b) do if a[k] == nil then return false end end
+    return true
+end
+
+local function snapshot(where, items, m)
+    local last
+    for i = #char.snapshots, 1, -1 do
+        if char.snapshots[i].where == where then last = char.snapshots[i] break end
+    end
+    if last and sameItems(last.items, items) and last.money == m then return end
+    table.insert(char.snapshots, { t = now(), where = where, items = items, money = m })
+end
+
+local NUM_BAGS = NUM_BAG_SLOTS or 4
+local NUM_BANK_BAGS = NUM_BANKBAGSLOTS or 6
+
+local function bagList()
+    local bags = {}
+    for b = 0, NUM_BAGS do bags[#bags + 1] = b end
+    if KEYRING_CONTAINER then bags[#bags + 1] = KEYRING_CONTAINER end
+    return bags
+end
+
+local function bankList()
+    local bags = { BANK_CONTAINER or -1 }
+    for b = NUM_BAGS + 1, NUM_BAGS + NUM_BANK_BAGS do bags[#bags + 1] = b end
+    return bags
+end
+
+local function snapshotBags() snapshot("bags", (countBags(bagList())), GetMoney()) end
+local function snapshotBank() snapshot("bank", (countBags(bankList())), nil) end
+
+-- ---------- mail ----------
+
+local AH_SUBJECTS = {}  -- localized "Auction successful: %s" etc. -> kind
+local function addSubject(fmt, kind)
+    if type(fmt) == "string" then
+        -- escape Lua pattern characters (including %), then turn the escaped "%s" into a capture
+        local escaped = fmt:gsub("([%%%(%)%.%+%-%*%?%[%]%^%$])", "%%%1")
+        local pattern = "^" .. escaped:gsub("%%%%s", "(.+)") .. "$"
+        AH_SUBJECTS[#AH_SUBJECTS + 1] = { pattern = pattern, kind = kind }
+    end
+end
+addSubject(AUCTION_SOLD_MAIL_SUBJECT, "sold")
+addSubject(AUCTION_WON_MAIL_SUBJECT, "won")
+addSubject(AUCTION_EXPIRED_MAIL_SUBJECT, "expired")
+addSubject(AUCTION_REMOVED_MAIL_SUBJECT, "cancelled")
+addSubject(AUCTION_OUTBID_MAIL_SUBJECT, "outbid")
+
+local function ahKind(subject)
+    if not subject then return nil end
+    for _, s in ipairs(AH_SUBJECTS) do
+        local item = subject:match(s.pattern)
+        if item then return s.kind, item end
+    end
+end
+
+local function readMail(i)
+    local _, _, sender, subject, m, cod, daysLeft, itemCount = GetInboxHeaderInfo(i)
+    local invoiceType, itemName, player, bid, buyout, deposit, cut, _, _, _, count = GetInboxInvoiceInfo(i)
+    local kind, subjectItem = ahKind(subject)
+    local link = itemCount and itemCount > 0 and GetInboxItemLink and GetInboxItemLink(i, 1) or nil
+    local attachedCount = 0
+    if itemCount and itemCount > 0 then
+        for a = 1, ATTACHMENTS_MAX_RECEIVE or 16 do
+            local _, _, _, c = GetInboxItem(i, a)
+            if c then attachedCount = attachedCount + c end
+        end
+    end
+    return {
+        sender = sender, subject = subject, money = m, cod = cod, daysLeft = daysLeft,
+        kind = kind or invoiceType, item = itemName or subjectItem, itemId = itemIdFromLink(link),
+        n = count or (attachedCount > 0 and attachedCount or nil), player = player,
+        bid = bid, buyout = buyout, deposit = deposit, cut = cut, isAH = kind ~= nil or invoiceType ~= nil,
+    }
+end
+
+local function scanInbox()
+    local n = GetInboxNumItems() or 0
+    local t = now()
+    local used = {}
+    local mailItems, mailMoney = {}, 0
+    for i = 1, n do
+        local mail = readMail(i)
+        mailMoney = mailMoney + (mail.money or 0)
+        local itemCount = select(8, GetInboxHeaderInfo(i))
+        if itemCount and itemCount > 0 then
+            for a = 1, ATTACHMENTS_MAX_RECEIVE or 16 do
+                local id = itemIdFromLink(GetInboxItemLink and GetInboxItemLink(i, a))
+                local _, _, _, c = GetInboxItem(i, a)
+                if id then mailItems[id] = (mailItems[id] or 0) + (c or 1) end
+            end
+        end
+        if mail.isAH and mail.daysLeft then
+            local arrival = t - math.floor((AH_MAIL_DAYS - mail.daysLeft) * 86400)
+            local key = table.concat({ tostring(mail.subject), tostring(mail.money), tostring(mail.bid),
+                tostring(mail.buyout), tostring(mail.deposit), tostring(mail.cut), tostring(mail.n) }, "|")
+            local found = false
+            for idx, known in ipairs(char.inboxKnown) do
+                if not used[idx] and known.key == key and math.abs(known.arrival - arrival) <= ARRIVAL_TOLERANCE then
+                    used[idx] = true; found = true; break
+                end
+            end
+            if not found then
+                table.insert(char.inboxKnown, { key = key, arrival = arrival })
+                used[#char.inboxKnown] = true
+                table.insert(char.ahMail, {
+                    t = arrival, kind = mail.kind, subject = mail.subject, item = mail.item, itemId = mail.itemId,
+                    n = mail.n, player = mail.player, bid = mail.bid, buyout = mail.buyout,
+                    deposit = mail.deposit, cut = mail.cut, money = mail.money,
+                })
+            end
+        end
+    end
+    -- forget mails older than their expiry
+    for idx = #char.inboxKnown, 1, -1 do
+        if t - char.inboxKnown[idx].arrival > (AH_MAIL_DAYS + 1) * 86400 then table.remove(char.inboxKnown, idx) end
+    end
+    snapshot("mail", mailItems, mailMoney)
+end
+
+local function mailInfoFor(i)
+    local mail = readMail(i)
+    return { sender = mail.sender, subject = mail.subject, kind = mail.kind, player = mail.player }, mail
+end
+
+-- ---------- hooks: say what a coming gold change is for ----------
+
+local function hook(tbl, name, fn)
+    if tbl and type(tbl[name]) == "function" then hooksecurefunc(tbl, name, fn) end
+end
+
+-- vendor
+hook(_G, "BuyMerchantItem", function(index, qty)
+    local id = GetMerchantItemID and GetMerchantItemID(index) or itemIdFromLink(GetMerchantItemLink(index))
+    push("vendor_buy", id, qty)
+end)
+hook(_G, "BuybackItem", function(index)
+    push("vendor_buyback", itemIdFromLink(GetBuybackItemLink and GetBuybackItemLink(index)))
+end)
+hook(_G, "RepairAllItems", function() push("repair") end)
+local function onUseContainerItem(bag, slot)
+    if open.vendor then
+        local id, count = containerItem(bag, slot)
+        if id then push("vendor_sell", id, count) end
+    end
+end
+if C_Container and C_Container.UseContainerItem then  -- the old global may just call this one
+    hook(C_Container, "UseContainerItem", onUseContainerItem)
+else
+    hook(_G, "UseContainerItem", onUseContainerItem)
+end
+
+-- mail: taking money or paying COD
+local function onTakeMail(kind)
+    return function(i)
+        local info, mail = mailInfoFor(i)
+        if kind ~= "mail_money" and (mail.cod or 0) > 0 then push("mail_cod", mail.itemId, mail.n, info)
+        elseif kind ~= "mail_item" and (mail.money or 0) > 0 then push("mail_money", mail.itemId, mail.n, info) end
+    end
+end
+hook(_G, "TakeInboxMoney", onTakeMail("mail_money"))
+hook(_G, "AutoLootMailItem", onTakeMail("mail_all"))
+hook(_G, "TakeInboxItem", onTakeMail("mail_item"))
+
+-- flights, training
+hook(_G, "TakeTaxiNode", function() push("taxi") end)
+hook(_G, "BuyTrainerService", function(index) push("trainer", nil, nil, { service = GetTrainerServiceInfo and GetTrainerServiceInfo(index) }) end)
+
+-- auction house (modern API)
+local function locItem(location)
+    if location and C_Item and C_Item.DoesItemExist and C_Item.DoesItemExist(location) then
+        return C_Item.GetItemID(location), C_Item.GetStackCount and C_Item.GetStackCount(location)
+    end
+end
+local function ahAction(a)
+    a.t = now()
+    table.insert(char.ahActions, a)
+end
+if C_AuctionHouse then
+    hook(C_AuctionHouse, "PostItem", function(location, duration, quantity, bid, buyout)
+        local id = locItem(location)
+        ahAction({ action = "post", item = id, n = quantity, bid = bid, buyout = buyout, duration = duration })
+        push("ah_deposit", id, quantity)
+    end)
+    hook(C_AuctionHouse, "PostCommodity", function(location, duration, quantity, unitPrice)
+        local id = locItem(location)
+        ahAction({ action = "post", item = id, n = quantity, unit = unitPrice, duration = duration })
+        push("ah_deposit", id, quantity)
+    end)
+    hook(C_AuctionHouse, "PlaceBid", function(auctionID, bidAmount)
+        ahAction({ action = "bid_or_buyout", auction = auctionID, bid = bidAmount })
+        push("ah_buy", nil, nil, { auction = auctionID })
+    end)
+    hook(C_AuctionHouse, "ConfirmCommoditiesPurchase", function(itemID, quantity)
+        ahAction({ action = "buy_commodity", item = itemID, n = quantity })
+        push("ah_buy", itemID, quantity)
+    end)
+    hook(C_AuctionHouse, "CancelAuction", function(auctionID)
+        ahAction({ action = "cancel", auction = auctionID })
+        push("ah_cancel")
+    end)
+end
+
+-- auction house (classic API)
+hook(_G, "PostAuction", function(minBid, buyout, runTime, stackSize, numStacks)
+    local name = GetAuctionSellItemInfo and GetAuctionSellItemInfo()
+    ahAction({ action = "post", itemName = name, n = stackSize, bid = minBid, buyout = buyout,
+               duration = runTime, info = { stacks = numStacks } })
+    push("ah_deposit", nil, stackSize, { itemName = name })
+end)
+hook(_G, "PlaceAuctionBid", function(listType, index, bid)
+    local name, _, count, _, _, _, _, _, _, buyout = GetAuctionItemInfo(listType, index)
+    local id = itemIdFromLink(GetAuctionItemLink(listType, index))
+    ahAction({ action = (buyout and bid >= buyout) and "buyout" or "bid", item = id, itemName = name,
+               n = count, bid = bid, buyout = buyout })
+    push("ah_buy", id, count)
+end)
+if not (C_AuctionHouse and C_AuctionHouse.CancelAuction) then
+    hook(_G, "CancelAuction", function(index)
+        local name, _, count = GetAuctionItemInfo("owner", index)
+        local id = itemIdFromLink(GetAuctionItemLink("owner", index))
+        ahAction({ action = "cancel", item = id, itemName = name, n = count })
+        push("ah_cancel", id, count)
+    end)
+end
+
+-- ---------- events ----------
+
+local WINDOWS = {
+    MERCHANT_SHOW = { "vendor", true }, MERCHANT_CLOSED = { "vendor", false },
+    MAIL_SHOW = { "mail", true }, MAIL_CLOSED = { "mail", false },
+    AUCTION_HOUSE_SHOW = { "auction", true }, AUCTION_HOUSE_CLOSED = { "auction", false },
+    TRADE_SHOW = { "trade", true }, TRADE_CLOSED = { "trade", false },
+    TRAINER_SHOW = { "trainer", true }, TRAINER_CLOSED = { "trainer", false },
+    TAXIMAP_OPENED = { "taxi", true }, TAXIMAP_CLOSED = { "taxi", false },
+    BANKFRAME_OPENED = { "bank", true }, BANKFRAME_CLOSED = { "bank", false },
+    LOOT_OPENED = { "loot", true }, LOOT_CLOSED = { "loot", false },
+    QUEST_COMPLETE = { "quest", true }, QUEST_FINISHED = { "quest", false },
+    GOSSIP_SHOW = { "gossip", true }, GOSSIP_CLOSED = { "gossip", false },
+}
+
+local tradePartner
+local frame = CreateFrame("Frame")
+for event in pairs(WINDOWS) do frame:RegisterEvent(event) end
+for _, e in ipairs({ "ADDON_LOADED", "PLAYER_ENTERING_WORLD", "PLAYER_MONEY", "PLAYER_LOGOUT",
+                     "MAIL_INBOX_UPDATE", "BAG_UPDATE_DELAYED" }) do frame:RegisterEvent(e) end
+
+frame:SetScript("OnEvent", function(_, event, arg1)
+    if event == "ADDON_LOADED" then
+        if arg1 ~= ADDON then return end
+        WowahLedgerDB = WowahLedgerDB or {}
+        db = WowahLedgerDB
+        db.version = 1
+        db.chars = db.chars or {}
+        return
+    end
+    if not db then return end
+    if event == "PLAYER_ENTERING_WORLD" then
+        if not char then
+            local key = charKey()
+            db.chars[key] = db.chars[key] or {}
+            char = db.chars[key]
+            for _, f in ipairs({ "ledger", "ahMail", "ahActions", "snapshots", "inboxKnown" }) do
+                char[f] = char[f] or {}
+            end
+            char.faction = UnitFactionGroup("player")
+            -- gold that changed while the addon wasn't running (e.g. addon disabled)
+            local m = GetMoney()
+            if char.money and char.money ~= m then
+                table.insert(char.ledger, { t = now(), d = m - char.money, m = m, ctx = "offline" })
+            end
+            money, char.money = m, m
+        end
+        snapshotBags()
+        return
+    end
+    if not char then return end
+
+    local w = WINDOWS[event]
+    if w then
+        open[w[1]] = w[2] or nil
+        if not w[2] then closedAt[w[1]] = GetTime() end
+        if event == "TRADE_SHOW" then tradePartner = UnitName("NPC") end
+        if event == "BANKFRAME_OPENED" then snapshotBank(); snapshotBags() end
+        if event == "MAIL_SHOW" then scanInbox() end
+        return
+    end
+
+    if event == "PLAYER_MONEY" then
+        local ctx = currentCtx()
+        if ctx == "trade" and tradePartner then push("trade", nil, nil, { player = tradePartner }) end
+        recordMoney(ctx)
+    elseif event == "MAIL_INBOX_UPDATE" then
+        if open.mail then scanInbox() end
+    elseif event == "BAG_UPDATE_DELAYED" then
+        if open.bank then snapshotBank() end
+    elseif event == "PLAYER_LOGOUT" then
+        snapshotBags()
+    end
+end)
+
+SLASH_WOWAHLEDGER1 = "/wl"
+SlashCmdList.WOWAHLEDGER = function()
+    if not char then return end
+    local since, inSum, outSum = now() - 86400, 0, 0
+    for _, e in ipairs(char.ledger) do
+        if e.t >= since then
+            if e.d > 0 then inSum = inSum + e.d else outSum = outSum - e.d end
+        end
+    end
+    print(("|cff66bbffWowahLedger|r: last 24 h: in %s, out %s. Recorded: %d gold changes, %d AH mails, %d AH actions. Saved on logout or /reload.")
+        :format(GetCoinTextureString(inSum), GetCoinTextureString(outSum), #char.ledger, #char.ahMail, #char.ahActions))
+end
