@@ -10,8 +10,9 @@
 > collection tool on top of their findings. `test-forever-api.mjs` checks the behaviour reported in
 > that thread.
 
-Collects hourly auction house snapshots from the Blizzard **WoW: Forever** API (EU, ruleset 1)
-and stores the API responses losslessly (gzipped), one folder per Blizzard update.
+Fetches hourly auction house snapshots from the Blizzard **WoW: Forever** API (EU, ruleset 1):
+the API responses exactly as received, one folder per Blizzard update. Fetching only; what happens
+to the data afterwards isn't part of this repository.
 
 There's no official documentation for the Forever API; things that turned out to matter:
 
@@ -26,9 +27,8 @@ There's no official documentation for the Forever API; things that turned out to
 |---|---|
 | `client.py` | Blizzard login and GET with retries |
 | `fetch.py` | Writes `raw/<snapshot>/`: API responses, gzipped, plus `manifest.json`. `peek` reads only the index. |
-| `sync.py` | Copies snapshots collected in the cloud to `raw/<snapshot>/`: from Google Drive (via rclone), plus any fallback GitHub artifacts, which it then deletes |
 | `config.py` | Settings and paths |
-| `cli.py` | `wowah fetch \| peek \| sync \| list` |
+| `cli.py` | `wowah fetch \| peek \| list` |
 
 `<snapshot>` is Blizzard's update time in UTC, e.g. `20261212T073704Z`, so the same update
 collected twice is recognised and skipped.
@@ -40,33 +40,33 @@ Requires [uv](https://docs.astral.sh/uv/). Put credentials in `.env` (never comm
 ```
 BLIZZARD_CLIENT_ID=...
 BLIZZARD_CLIENT_SECRET=...
-WOWAH_GITHUB_REPO=owner/name      # optional, for `wowah sync` of fallback artifacts
-WOWAH_GITHUB_TOKEN=...            # optional, fine-grained: Actions read/write on that repo
-WOWAH_DRIVE_REMOTE=gdrive:folder  # optional, default gdrive:wow-forever-ah
-WOWAH_RCLONE_CONFIG=...           # optional, default ~/.config/rclone/rclone.conf
-WOWAH_DATA_DIR=...                # optional, where raw/ goes
+WOWAH_DATA_DIR=...                # optional, where raw/ goes (default ./data)
 ```
 
 ```
 uv run wowah fetch    # download the current snapshot if it isn't on disk yet
-uv run wowah sync     # copy snapshots collected in the cloud (Drive + fallback artifacts)
 uv run wowah list     # snapshots on disk
 uv run pytest         # tests on fake data
 ```
 
-`scripts/scheduled-run.ps1` runs sync + fetch (for Windows Task Scheduler) and then
-`scripts/after-collect.ps1` if present, for your own processing.
-
-## Cloud collection
+## Cloud fetching
 
 `.github/workflows/snapshot.yml` is triggered every 30 minutes by an external cron service
 (`workflow_dispatch`). It reads the current snapshot ID, skips if that snapshot was already
-saved (marker in the Actions cache), otherwise runs `wowah fetch` and uploads the snapshot to Google Drive
-with [rclone](https://rclone.org) (pinned version, checksum-verified). If the upload fails, the
-snapshot is kept as a 1-day workflow artifact instead and the run is marked failed, so GitHub
-sends a notification.
+fetched (marker in the Actions cache), otherwise runs `wowah fetch` and uploads the raw snapshot
+to Google Drive with [rclone](https://rclone.org) (pinned version, checksum-verified). If the
+upload fails, the snapshot is kept as a 1-day workflow artifact instead and the run is marked
+failed, so GitHub sends a notification.
 
 Repository secrets: `BLIZZARD_CLIENT_ID`, `BLIZZARD_CLIENT_SECRET`, and `RCLONE_CONF`: the
 contents of an rclone config with a Google Drive remote named `gdrive`. Use your own Google
 OAuth client (app published "In production"; in "Testing", Google expires the key after 7 days)
 and the `drive.file` scope, so the key can only reach files rclone itself created.
+
+## In-game addon: `addons/WowahVendors`
+
+Records, each time you open a vendor: the vendor (NPC ID, name, map position), every item it sells
+(price, stack size, stock, token costs), and on every visit the limited-stock counts. It also notes
+your reputation standings, since they change the prices shown. No character or account names.
+Data stays in the game's SavedVariables (`WowahVendorsDB`); `/wv` shows what's recorded.
+Install by copying or linking the folder into `_forever_\Interface\AddOns\`.

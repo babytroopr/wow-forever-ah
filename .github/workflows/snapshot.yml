@@ -1,10 +1,9 @@
-# Downloads one auction house snapshot and stores it in Google Drive (with rclone).
+# Downloads one auction house snapshot and uploads it to Google Drive (with rclone).
 # Triggered every 30 minutes by cron-job.org (workflow_dispatch). Blizzard updates about
 # hourly, so most hours are seen twice: a tiny marker in the Actions cache ("seen-<id>")
 # records which snapshots were already saved, and a repeat run stops after reading the index.
-# The home PC copies new snapshots from Drive to its HDD with `wowah sync`.
-# If the Drive upload fails, the snapshot is kept as a 1-day workflow artifact instead (the PC
-# syncs those too) and the run is marked failed, so GitHub sends a notification.
+# If the Drive upload fails, the snapshot is kept as a 1-day workflow artifact instead and the
+# run is marked failed, so GitHub sends a notification.
 name: snapshot
 
 on:
@@ -79,7 +78,7 @@ jobs:
           trap 'rm -f rclone.conf' EXIT
           (umask 077; printf '%s\n' "$DRIVE_KEY_CONF" > rclone.conf)
           rc() { bin/rclone --config rclone.conf -q --retries 5 "$@"; }
-          # manifest.json last: the PC only takes folders that have one, so a half upload is never synced
+          # manifest.json last: a folder without one is an unfinished upload
           rc copy "$SNAPSHOT_DIR" "$DRIVE" --exclude manifest.json
           rc copyto "$SNAPSHOT_DIR/manifest.json" "$DRIVE/manifest.json"
           echo "Stored $SNAPSHOT in Google Drive."

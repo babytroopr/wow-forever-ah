@@ -14,10 +14,3 @@ item-names.json
 __pycache__/
 *.pyc
 .pytest_cache/
-
-# Personal project notes stay local
-wow-forever-api-notes.md
-
-# Local-only work
-analysis/
-scripts/after-collect.ps1

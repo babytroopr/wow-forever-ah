@@ -1,0 +1,8 @@
+## Interface: 16001
+## Title: Wowah Vendors
+## Notes: Records vendor positions, what they sell, prices and limited-stock counts each time you open a vendor.
+## Author: babytroopr
+## Version: 0.1.0
+## SavedVariables: WowahVendorsDB
+
+WowahVendors.lua

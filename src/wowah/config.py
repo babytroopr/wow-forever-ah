@@ -3,15 +3,13 @@
 from __future__ import annotations
 
 import os
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 from dotenv import load_dotenv
 
 PROJECT_DIR = Path(__file__).resolve().parents[2]
-# The 1 TB HDD on the home PC; elsewhere (e.g. GitHub Actions) a folder in the project.
-DEFAULT_DATA_DIR = Path(r"E:\wow-forever-ah") if sys.platform == "win32" else PROJECT_DIR / "data"
+DEFAULT_DATA_DIR = PROJECT_DIR / "data"  # override with WOWAH_DATA_DIR
 
 LOCALES = {"eu": "en_GB", "us": "en_US", "kr": "ko_KR", "tw": "zh_TW"}
 
@@ -23,11 +21,6 @@ class Settings:
     region: str = "eu"
     ruleset: int = 1  # 1 = PvP. Every ruleset returns the same AH data.
     data_dir: Path = DEFAULT_DATA_DIR
-    github_repo: str | None = None   # "owner/name": where cloud snapshots are buffered as artifacts
-    github_token: str | None = None  # fine-grained token, Actions read/write on that repo only
-    drive_remote: str = "gdrive:wow-forever-ah"  # rclone remote:folder where the cloud stores snapshots
-    rclone_config: Path = Path.home() / ".config" / "rclone" / "rclone.conf"  # holds the Drive key
-    rclone_exe: str = "rclone"
 
     @property
     def locale(self) -> str:
@@ -67,12 +60,4 @@ def load_settings(**overrides) -> Settings:
         )
     if data_dir := os.environ.get("WOWAH_DATA_DIR"):
         overrides.setdefault("data_dir", Path(data_dir))
-    overrides.setdefault("github_repo", os.environ.get("WOWAH_GITHUB_REPO"))
-    overrides.setdefault("github_token", os.environ.get("WOWAH_GITHUB_TOKEN"))
-    if remote := os.environ.get("WOWAH_DRIVE_REMOTE"):
-        overrides.setdefault("drive_remote", remote)
-    if conf := os.environ.get("WOWAH_RCLONE_CONFIG"):
-        overrides.setdefault("rclone_config", Path(conf))
-    if exe := os.environ.get("WOWAH_RCLONE"):
-        overrides.setdefault("rclone_exe", exe)
     return Settings(client_id=client_id, client_secret=client_secret, **overrides)
