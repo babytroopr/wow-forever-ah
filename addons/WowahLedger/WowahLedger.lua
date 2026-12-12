@@ -38,8 +38,11 @@ local function itemIdFromLink(link)
     return link and tonumber(link:match("item:(%d+)")) or nil
 end
 
-local function push(kind, item, n, info)
-    table.insert(pending, { kind = kind, item = item, n = n, info = info, expires = GetTime() + PENDING_SECONDS })
+-- expect: the gold this action should move (copper, unsigned), when it can be worked out. Clicking fast
+-- makes the game report several purchases or sales as one gold change; expect lets them be merged.
+local function push(kind, item, n, info, expect)
+    table.insert(pending, { kind = kind, item = item, n = n, info = info, expect = expect,
+                            expires = GetTime() + PENDING_SECONDS })
 end
 
 local function popPending()
@@ -72,7 +75,20 @@ local function recordMoney(ctx)
     if d == 0 then return end
     local e = { t = now(), d = d, m = m, ctx = ctx or currentCtx() }
     local p = popPending()
-    if p then e.k, e.item, e.n, e.info = p.kind, p.item, p.n, p.info end
+    if p then
+        e.k, e.item, e.n, e.info = p.kind, p.item, p.n, p.info
+        -- one gold change covering several identical actions: take them all
+        if p.expect and p.expect > 0 then
+            local total, n = p.expect, p.n or 1
+            while math.abs(d) >= total + p.expect / 2 and pending[1] and pending[1].kind == p.kind
+                and pending[1].item == p.item and pending[1].expect do
+                local q = popPending()
+                if not q then break end
+                total, n = total + q.expect, n + (q.n or 1)
+            end
+            e.n = n
+        end
+    end
     table.insert(char.ledger, e)
 end
 
@@ -262,9 +278,21 @@ local function hook(tbl, name, fn)
 end
 
 -- vendor
+local function merchantPrice(index)
+    if C_MerchantFrame and C_MerchantFrame.GetItemInfo then
+        local info = C_MerchantFrame.GetItemInfo(index)
+        if info then return info.price, info.stackCount end
+    end
+    local _, _, price, stack = GetMerchantItemInfo(index)
+    return price, stack
+end
+
 hook(_G, "BuyMerchantItem", function(index, qty)
     local id = GetMerchantItemID and GetMerchantItemID(index) or itemIdFromLink(GetMerchantItemLink(index))
-    push("vendor_buy", id, qty)
+    local price, stack = merchantPrice(index)
+    stack = (stack and stack > 0) and stack or 1
+    local n = qty or stack
+    push("vendor_buy", id, n, nil, price and math.floor(price / stack * n + 0.5) or nil)
 end)
 hook(_G, "BuybackItem", function(index)
     push("vendor_buyback", itemIdFromLink(GetBuybackItemLink and GetBuybackItemLink(index)))
@@ -273,7 +301,10 @@ hook(_G, "RepairAllItems", function() push("repair") end)
 local function onUseContainerItem(bag, slot)
     if open.vendor then
         local id, count = containerItem(bag, slot)
-        if id then push("vendor_sell", id, count) end
+        if id then
+            local sellPrice = select(11, GetItemInfo(id))
+            push("vendor_sell", id, count, nil, sellPrice and sellPrice * (count or 1) or nil)
+        end
     end
 end
 if C_Container and C_Container.UseContainerItem then  -- the old global may just call this one
