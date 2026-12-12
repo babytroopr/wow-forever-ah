@@ -389,7 +389,7 @@ if next(INTERACTION) then
     frame:RegisterEvent("PLAYER_INTERACTION_MANAGER_FRAME_HIDE")
 end
 for _, e in ipairs({ "ADDON_LOADED", "PLAYER_ENTERING_WORLD", "PLAYER_MONEY", "PLAYER_LOGOUT",
-                     "MAIL_INBOX_UPDATE", "BAG_UPDATE_DELAYED" }) do frame:RegisterEvent(e) end
+                     "MAIL_INBOX_UPDATE", "BAG_UPDATE_DELAYED", "CHAT_MSG_MONEY" }) do frame:RegisterEvent(e) end
 
 frame:SetScript("OnEvent", function(_, event, arg1)
     if event == "ADDON_LOADED" then
@@ -437,6 +437,15 @@ frame:SetScript("OnEvent", function(_, event, arg1)
         local ctx = currentCtx()
         if ctx == "trade" and tradePartner then push("trade", nil, nil, { player = tradePartner }) end
         recordMoney(ctx)
+    elseif event == "CHAT_MSG_MONEY" then
+        -- "You loot 6 Copper" (also shared party loot). With auto-loot the loot window closes before
+        -- the gold arrives, so label by this message: the gold change may come just before or after it.
+        local last = char.ledger[#char.ledger]
+        if last and last.d > 0 and not last.k and now() - last.t <= 1 then
+            last.k, last.ctx = "loot", "loot"
+        else
+            push("loot")
+        end
     elseif event == "MAIL_INBOX_UPDATE" then
         if open.mail then scanInbox() end
     elseif event == "BAG_UPDATE_DELAYED" then
