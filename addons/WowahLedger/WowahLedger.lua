@@ -152,7 +152,11 @@ local function bankList()
     return bags
 end
 
-local function snapshotBags() snapshot("bags", (countBags(bagList())), GetMoney()) end
+local function snapshotBags()
+    -- while bags are still loading (login, loading screens) they read as empty: not a real snapshot
+    local items, any = countBags(bagList())
+    if any then snapshot("bags", items, GetMoney()) end
+end
 local function snapshotBank() snapshot("bank", (countBags(bankList())), nil) end
 
 -- ---------- mail ----------
