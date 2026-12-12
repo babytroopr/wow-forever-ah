@@ -8,6 +8,7 @@
 --     loot = { { t, mapID, x, y, zone, subzone, fishing, spell, money,
 --                sources = { { kind, id, name, level, items = { { id, n, q } } } } } },
 --     received = { { t, id, n, how, window } },
+--     used = { { t, id, n, how, zone } },
 --   } },
 -- }
 -- loot: one entry per loot window. kind is the source's GUID type ("Creature", "GameObject" for herbs,
@@ -16,6 +17,9 @@
 --   money is the coin that arrived from it.
 -- received: every item that lands in your bags with a chat message: how = "loot", "pushed" (quest
 --   rewards, mail, trades) or "created" (crafting); window = the loot or interaction window open then.
+-- used: consumables you use from your bags (food, drink, potions, scrolls...; how = "used") and
+--   items you destroy (how = "destroyed"). Uses while a vendor, bank, mail, trade or auction window
+--   is open are left out: there, using an item sells, stores or attaches it.
 
 local SPELL_SECONDS = 5   -- a cast this recent counts as how the loot window was opened
 local MONEY_SECONDS = 3   -- coin arriving this soon after a loot window belongs to it
@@ -174,6 +178,61 @@ local function spellName(spellID)
     return spellID
 end
 
+-- ---------- items used or destroyed ----------
+
+local NOT_A_USE = { merchant = true, bank = true, mail = true, trade = true, auction = true }
+local CONSUMABLE = 0          -- item class "Consumable"
+local picked                  -- { id, n } of the last item picked up from the bags
+
+local function slotItem(bag, slot)
+    if C_Container and C_Container.GetContainerItemInfo then
+        local info = C_Container.GetContainerItemInfo(bag, slot)
+        if info then return info.itemID, info.stackCount end
+        return nil
+    end
+    local _, count, _, _, _, _, link, _, _, id = GetContainerItemInfo(bag, slot)
+    return id or itemIdFromLink(link), count
+end
+
+local function recordUse(id, n, how)
+    if not (char and id) then return end
+    char.used = char.used or {}
+    table.insert(char.used, { t = now(), id = id, n = n or 1, how = how, zone = GetRealZoneText() })
+end
+
+local function onUse(bag, slot)
+    if NOT_A_USE[openWindow or ""] then return end
+    local id = slotItem(bag, slot)
+    if not id then return end
+    local classID = select(6, GetItemInfoInstant(id))
+    if classID == CONSUMABLE then recordUse(id, 1, "used") end
+end
+
+local function onPickup(bag, slot)
+    local id, n = slotItem(bag, slot)
+    picked = id and { id = id, n = n or 1 } or nil
+end
+
+local function onDelete()
+    -- runs after the delete, when the cursor is already empty: the item is the one last picked up
+    if picked then recordUse(picked.id, picked.n, "destroyed") end
+    picked = nil
+end
+
+-- hooksecurefunc runs after the game's own function (and never taints it); the slot still holds the
+-- item at that point for a use (the stack shrinks a moment later).
+local function hookUse(tbl, name, fn)
+    if tbl and tbl[name] then hooksecurefunc(tbl, name, fn) end
+end
+if C_Container and C_Container.UseContainerItem then
+    hookUse(C_Container, "UseContainerItem", onUse)
+    hookUse(C_Container, "PickupContainerItem", onPickup)
+else
+    hookUse(_G, "UseContainerItem", onUse)
+    hookUse(_G, "PickupContainerItem", onPickup)
+end
+hookUse(_G, "DeleteCursorItem", onDelete)
+
 local money = 0
 local frame = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_LOGIN", "LOOT_READY", "LOOT_CLOSED", "PLAYER_MONEY", "CHAT_MSG_LOOT",
@@ -232,6 +291,6 @@ end)
 SLASH_WOWAHLOOT1 = "/wloot"
 SlashCmdList.WOWAHLOOT = function()
     if not char then print("|cff66bbffWowahLoot|r: not ready yet.") return end
-    print(("|cff66bbffWowahLoot|r: %d loot windows and %d received items recorded. Saved on logout or /reload.")
-        :format(#char.loot, #char.received))
+    print(("|cff66bbffWowahLoot|r: %d loot windows, %d received and %d used items recorded. Saved on logout or /reload.")
+        :format(#char.loot, #char.received, #(char.used or {})))
 end

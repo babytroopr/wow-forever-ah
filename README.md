@@ -85,5 +85,5 @@ Records every loot window: where you were (map position, zone), what the loot ca
 herb or ore node, chest, container, fishing; with the creature's ID, and name and level when it's
 your target), the spell that opened it (Skinning, Mining, …), each item and the coin. Also records
 every item you receive through a chat message (loot, quest rewards and other pushed items,
-crafting) and which window was open. Per character, in the game's SavedVariables (`WowahLootDB`);
+crafting) and which window was open, and the consumables you use and items you destroy. Per character, in the game's SavedVariables (`WowahLootDB`);
 `/wloot` shows the counts.
