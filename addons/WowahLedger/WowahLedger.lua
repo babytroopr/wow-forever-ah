@@ -455,9 +455,21 @@ frame:SetScript("OnEvent", function(_, event, arg1)
     end
 end)
 
+-- "12g 3s 4c", without relying on the game's coin-format functions (they moved between versions)
+local function coins(copper)
+    local g, sv, c = math.floor(copper / 10000), math.floor(copper / 100) % 100, copper % 100
+    if g > 0 then return ("%dg %ds %dc"):format(g, sv, c) end
+    if sv > 0 then return ("%ds %dc"):format(sv, c) end
+    return ("%dc"):format(c)
+end
+
 SLASH_WOWAHLEDGER1 = "/wl"
+SLASH_WOWAHLEDGER2 = "/wowahledger"
 SlashCmdList.WOWAHLEDGER = function()
-    if not char then return end
+    if not char then
+        print("|cff66bbffWowahLedger|r: not ready yet (no character loaded).")
+        return
+    end
     local since, inSum, outSum = now() - 86400, 0, 0
     for _, e in ipairs(char.ledger) do
         if e.t >= since then
@@ -465,5 +477,5 @@ SlashCmdList.WOWAHLEDGER = function()
         end
     end
     print(("|cff66bbffWowahLedger|r: last 24 h: in %s, out %s. Recorded: %d gold changes, %d AH mails, %d AH actions. Saved on logout or /reload.")
-        :format(GetCoinTextureString(inSum), GetCoinTextureString(outSum), #char.ledger, #char.ahMail, #char.ahActions))
+        :format(coins(inSum), coins(outSum), #char.ledger, #char.ahMail, #char.ahActions))
 end
