@@ -12,7 +12,8 @@
 -- }
 -- loot: one entry per loot window. kind is the source's GUID type ("Creature", "GameObject" for herbs,
 --   ore and chests, "Item" for containers you open). spell is your last cast within a few seconds
---   (Skinning, Herb Gathering, Mining, Fishing, Opening...). money is the coin that arrived from it.
+--   (Skinning, Herb Gathering, Mining, Fishing, Opening...; the spell ID if its name can't be read).
+--   money is the coin that arrived from it.
 -- received: every item that lands in your bags with a chat message: how = "loot", "pushed" (quest
 --   rewards, mail, trades) or "created" (crafting); window = the loot or interaction window open then.
 
@@ -144,6 +145,35 @@ local WINDOW_EVENTS = {
     QUEST_COMPLETE = "quest", QUEST_FINISHED = false, BANKFRAME_OPENED = "bank", BANKFRAME_CLOSED = false,
 }
 
+-- Forever never fires MAIL_CLOSED (and may skip other close events), so also follow the general
+-- interaction-window events, which report both opening and closing.
+local INTERACTION = {}
+if Enum and Enum.PlayerInteractionType then
+    local names = { Merchant = "merchant", MailInfo = "mail", Auctioneer = "auction", TradePartner = "trade",
+                    Banker = "bank", Trainer = "trainer", QuestGiver = "quest", Gossip = "gossip" }
+    for key, win in pairs(names) do
+        local value = Enum.PlayerInteractionType[key]
+        if value then INTERACTION[value] = win end
+    end
+end
+
+-- spell name: GetSpellInfo is missing in Forever, C_Spell is the modern way
+local function spellName(spellID)
+    if C_Spell and C_Spell.GetSpellName then
+        local name = C_Spell.GetSpellName(spellID)
+        if name then return name end
+    end
+    if C_Spell and C_Spell.GetSpellInfo then
+        local info = C_Spell.GetSpellInfo(spellID)
+        if type(info) == "table" and info.name then return info.name end
+    end
+    if GetSpellInfo then
+        local name = GetSpellInfo(spellID)
+        if name then return name end
+    end
+    return spellID
+end
+
 local money = 0
 local frame = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_LOGIN", "LOOT_READY", "LOOT_CLOSED", "PLAYER_MONEY", "CHAT_MSG_LOOT",
@@ -151,6 +181,10 @@ for _, e in ipairs({ "PLAYER_LOGIN", "LOOT_READY", "LOOT_CLOSED", "PLAYER_MONEY"
     frame:RegisterEvent(e)
 end
 for e in pairs(WINDOW_EVENTS) do pcall(frame.RegisterEvent, frame, e) end
+if next(INTERACTION) then
+    frame:RegisterEvent("PLAYER_INTERACTION_MANAGER_FRAME_SHOW")
+    frame:RegisterEvent("PLAYER_INTERACTION_MANAGER_FRAME_HIDE")
+end
 
 frame:SetScript("OnEvent", function(_, event, ...)
     if event == "PLAYER_LOGIN" then
@@ -182,8 +216,14 @@ frame:SetScript("OnEvent", function(_, event, ...)
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
         local unit, _, spellID = ...
         if unit == "player" then
-            lastSpell, lastSpellAt = (GetSpellInfo and GetSpellInfo(spellID)) or spellID, GetTime()
+            lastSpell, lastSpellAt = spellName(spellID), GetTime()
         end
+    elseif event == "PLAYER_INTERACTION_MANAGER_FRAME_SHOW" then
+        local win = INTERACTION[(...)]
+        if win then openWindow = win end
+    elseif event == "PLAYER_INTERACTION_MANAGER_FRAME_HIDE" then
+        local win = INTERACTION[(...)]
+        if win and openWindow == win then openWindow = nil end
     elseif WINDOW_EVENTS[event] ~= nil then
         openWindow = WINDOW_EVENTS[event] or nil
     end
