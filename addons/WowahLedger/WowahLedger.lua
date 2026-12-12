@@ -66,6 +66,9 @@ end
 
 -- ---------- gold changes ----------
 
+-- actions that may be merged into one gold change even when they're for different items
+local MERGE_ANY_ITEM = { mail_money = true, mail_cod = true }
+
 local function recordMoney(ctx)
     local m = GetMoney()
     if not money then money = m return end
@@ -77,16 +80,29 @@ local function recordMoney(ctx)
     local p = popPending()
     if p then
         e.k, e.item, e.n, e.info = p.kind, p.item, p.n, p.info
-        -- one gold change covering several identical actions: take them all
+        -- one gold change covering several actions (clicking fast, or emptying the mailbox): take
+        -- each next action of the same kind while the change still holds its expected amount.
+        -- Vendor actions must be for the same item; mails may differ (each keeps its own info).
         if p.expect and p.expect > 0 then
-            local total, n = p.expect, p.n or 1
-            while math.abs(d) >= total + p.expect / 2 and pending[1] and pending[1].kind == p.kind
-                and pending[1].item == p.item and pending[1].expect do
+            local total, n, infos = p.expect, p.n or 1, { p.info }
+            while pending[1] and pending[1].kind == p.kind and pending[1].expect
+                and (MERGE_ANY_ITEM[p.kind] or pending[1].item == p.item)
+                and math.abs(d) >= total + pending[1].expect / 2 do
                 local q = popPending()
                 if not q then break end
                 total, n = total + q.expect, n + (q.n or 1)
+                infos[#infos + 1] = q.info
             end
             e.n = n
+            if #infos > 1 and MERGE_ANY_ITEM[p.kind] then
+                -- several mails: the first one's details on top (kind "mixed" if they differ), all in mails
+                local first = infos[1] or {}
+                local kind = first.kind
+                for _, i in ipairs(infos) do if (i and i.kind) ~= kind then kind = "mixed" end end
+                e.info = { kind = kind, sender = first.sender, subject = first.subject, player = first.player,
+                           mails = infos }
+                e.item, e.n = nil, #infos
+            end
         end
     end
     table.insert(char.ledger, e)
@@ -321,8 +337,11 @@ end
 local function onTakeMail(kind)
     return function(i)
         local info, mail = mailInfoFor(i)
-        if kind ~= "mail_money" and (mail.cod or 0) > 0 then push("mail_cod", mail.itemId, mail.n, info)
-        elseif kind ~= "mail_item" and (mail.money or 0) > 0 then push("mail_money", mail.itemId, mail.n, info) end
+        if kind ~= "mail_money" and (mail.cod or 0) > 0 then push("mail_cod", mail.itemId, mail.n, info, mail.cod)
+        elseif kind ~= "mail_item" and (mail.money or 0) > 0 then
+            info.money = mail.money
+            push("mail_money", mail.itemId, mail.n, info, mail.money)
+        end
     end
 end
 hook(_G, "TakeInboxMoney", onTakeMail("mail_money"))
