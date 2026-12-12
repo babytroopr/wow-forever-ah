@@ -1,5 +1,15 @@
 # wowah – WoW: Forever auction house snapshot collection
 
+> **Credit:** the knowledge of how the WoW: Forever API works comes from the community thread
+> [**"WoW: Forever API: what works so far, plus a TS client"**](https://us.forums.blizzard.com/en/blizzard/t/wow-forever-api-what-works-so-far-plus-a-ts-client/60334)
+> on the Blizzard API Discussion forum, started on 5 November 2026 by **vman-2993**, and from its
+> participants. It documents the endpoints, namespaces and rulesets that replace realms, the auction
+> house index (including the required trailing slash), per-house commodities, empty houses and
+> missing item data, and links a TypeScript client, `blizzard_api` by **Pinta365**
+> ([JSR `@pinta365/blizzard-api`](https://jsr.io/@pinta365/blizzard-api)). This project only builds a
+> collection tool on top of their findings. `test-forever-api.mjs` checks the behaviour reported in
+> that thread.
+
 Collects hourly auction house snapshots from the Blizzard **WoW: Forever** API (EU, ruleset 1)
 and stores the API responses losslessly (gzipped), one folder per Blizzard update.
 
