@@ -77,4 +77,4 @@ Records every change in your gold with what caused it (vendor buys and sells, re
 deposits and purchases, trades, flights, training, quests, loot), auction house posts, bids and
 cancels, the auction house mails you receive (sales, purchases, expiries, cancellations, with
 price, deposit, cut and the other player), and what you hold in bags, bank and mail. Per character,
-in the game's SavedVariables (`WowahLedgerDB`); `/wl` shows a 24-hour summary.
+in the game's SavedVariables (`WowahLedgerDB`). `/wl` opens a summary window: gold in and out by category for today, 7 and 30 days.

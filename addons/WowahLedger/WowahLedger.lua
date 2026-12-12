@@ -382,6 +382,8 @@ local function setWindow(win, isOpen)
     return false
 end
 
+local refreshSummary  -- set by the summary window below
+
 local frame = CreateFrame("Frame")
 for event in pairs(WINDOWS) do frame:RegisterEvent(event) end
 if next(INTERACTION) then
@@ -437,6 +439,7 @@ frame:SetScript("OnEvent", function(_, event, arg1)
         local ctx = currentCtx()
         if ctx == "trade" and tradePartner then push("trade", nil, nil, { player = tradePartner }) end
         recordMoney(ctx)
+        if refreshSummary then refreshSummary() end
     elseif event == "CHAT_MSG_MONEY" then
         -- "You loot 6 Copper" (also shared party loot). With auto-loot the loot window closes before
         -- the gold arrives, so label by this message: the gold change may come just before or after it.
@@ -463,6 +466,136 @@ local function coins(copper)
     return ("%dc"):format(c)
 end
 
+-- ---------- summary window (/wl) ----------
+-- Totals only: the individual transactions stay in the saved data.
+
+local CATEGORY_BY_ACTION = {
+    ah_deposit = "Auction house", ah_buy = "Auction house", ah_cancel = "Auction house",
+    vendor_buy = "Vendor", vendor_sell = "Vendor", vendor_buyback = "Vendor",
+    repair = "Repairs", taxi = "Flights", trainer = "Training", trade = "Trades", loot = "Loot",
+}
+local CATEGORY_BY_CTX = {
+    auction = "Auction house", vendor = "Vendor", quest = "Quests", loot = "Loot", mail = "Mail",
+    trade = "Trades", trainer = "Training", taxi = "Flights", offline = "While addon was off",
+}
+local CATEGORIES = { "Auction house", "Vendor", "Quests", "Loot", "Mail", "Trades", "Repairs",
+                     "Flights", "Training", "Other", "While addon was off" }
+local AH_MAIL_KINDS = { sold = true, won = true, expired = true, cancelled = true, outbid = true,
+                        seller = true, buyer = true, seller_temp_invoice = true }
+
+local function category(e)
+    if (e.k == "mail_money" or e.k == "mail_cod") and e.info and AH_MAIL_KINDS[e.info.kind] then
+        return "Auction house"
+    end
+    return CATEGORY_BY_ACTION[e.k] or CATEGORY_BY_CTX[e.ctx] or "Other"
+end
+
+local function startOfToday()
+    local d = date("*t")
+    return time() - (d.hour * 3600 + d.min * 60 + d.sec)
+end
+
+local function signed(copper)
+    if copper == 0 then return "|cff8888880|r" end
+    local color = copper > 0 and "|cff55dd55+" or "|cffff5555-"
+    return color .. coins(math.abs(copper)) .. "|r"
+end
+
+local summary
+local COLS = { { label = "Today" }, { label = "7 days", days = 7 }, { label = "30 days", days = 30 } }
+local ROW_H, LABEL_W, COL_W = 16, 130, 92
+
+local function buildSummary()
+    local f = CreateFrame("Frame", "WowahLedgerSummary", UIParent, "BasicFrameTemplateWithInset")
+    f:SetSize(LABEL_W + COL_W * #COLS + 30, 120 + ROW_H * (#CATEGORIES + 4))
+    f:SetFrameStrata("DIALOG")
+    f:SetMovable(true); f:EnableMouse(true); f:RegisterForDrag("LeftButton")
+    f:SetClampedToScreen(true)
+    f:SetScript("OnDragStart", f.StartMoving)
+    f:SetScript("OnDragStop", function(self)
+        self:StopMovingOrSizing()
+        local point, _, _, x, y = self:GetPoint()
+        db.ui = { point = point, x = x, y = y }
+    end)
+    local ui = db.ui
+    if ui then f:SetPoint(ui.point, UIParent, ui.point, ui.x, ui.y) else f:SetPoint("CENTER") end
+    tinsert(UISpecialFrames, "WowahLedgerSummary")  -- Escape closes it
+
+    f.title = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    f.title:SetPoint("TOP", 0, -5)
+    f.title:SetText("Wowah Ledger")
+
+    local function text(x, y, justify, font)
+        local fs = f:CreateFontString(nil, "OVERLAY", font or "GameFontHighlightSmall")
+        fs:SetPoint("TOPLEFT", x, y)
+        fs:SetWidth(justify == "LEFT" and LABEL_W or COL_W)
+        fs:SetJustifyH(justify)
+        return fs
+    end
+
+    local top = -34
+    f.gold = text(14, top, "LEFT", "GameFontNormal")
+    f.gold:SetWidth(LABEL_W + COL_W * #COLS)
+    top = top - 24
+    for c, col in ipairs(COLS) do text(14 + LABEL_W + (c - 1) * COL_W, top, "RIGHT", "GameFontNormalSmall"):SetText(col.label) end
+    top = top - ROW_H - 2
+
+    f.cells = {}
+    local function row(label, font)
+        local cells = { label = text(14, top, "LEFT", font) }
+        cells.label:SetText(label)
+        for c = 1, #COLS do cells[c] = text(14 + LABEL_W + (c - 1) * COL_W, top, "RIGHT", font) end
+        top = top - ROW_H
+        return cells
+    end
+    for _, cat in ipairs(CATEGORIES) do f.cells[cat] = row(cat) end
+    top = top - 4
+    f.cells.__in = row("Total in", "GameFontNormalSmall")
+    f.cells.__out = row("Total out", "GameFontNormalSmall")
+    f.cells.__net = row("Net", "GameFontNormal")
+
+    f.footer = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    f.footer:SetPoint("BOTTOMLEFT", 14, 10)
+    f:SetScript("OnShow", function() refreshSummary() end)
+    f:Hide()
+    return f
+end
+
+refreshSummary = function()
+    if not summary or not summary:IsShown() or not char then return end
+    local t, today = now(), startOfToday()
+    local since = {}
+    for c, col in ipairs(COLS) do since[c] = col.days and (t - col.days * 86400) or today end
+
+    local net, gin, gout = {}, {}, {}
+    for c = 1, #COLS do net[c] = {}; gin[c] = 0; gout[c] = 0 end
+    for _, e in ipairs(char.ledger) do
+        local cat = category(e)
+        for c = 1, #COLS do
+            if e.t >= since[c] then
+                net[c][cat] = (net[c][cat] or 0) + e.d
+                if e.d > 0 then gin[c] = gin[c] + e.d else gout[c] = gout[c] - e.d end
+            end
+        end
+    end
+    for _, cat in ipairs(CATEGORIES) do
+        local cells = summary.cells[cat]
+        local any = false
+        for c = 1, #COLS do
+            cells[c]:SetText(signed(net[c][cat] or 0))
+            any = any or (net[c][cat] or 0) ~= 0
+        end
+        cells.label:SetTextColor(any and 1 or 0.5, any and 1 or 0.5, any and 1 or 0.5)
+    end
+    for c = 1, #COLS do
+        summary.cells.__in[c]:SetText(signed(gin[c]))
+        summary.cells.__out[c]:SetText(signed(-gout[c]))
+        summary.cells.__net[c]:SetText(signed(gin[c] - gout[c]))
+    end
+    summary.gold:SetText(("%s   |cffffffff%s|r"):format(charKey(), coins(GetMoney())))
+    summary.footer:SetText(("%d gold changes logged. Saved on logout or /reload."):format(#char.ledger))
+end
+
 SLASH_WOWAHLEDGER1 = "/wl"
 SLASH_WOWAHLEDGER2 = "/wowahledger"
 SlashCmdList.WOWAHLEDGER = function()
@@ -470,12 +603,6 @@ SlashCmdList.WOWAHLEDGER = function()
         print("|cff66bbffWowahLedger|r: not ready yet (no character loaded).")
         return
     end
-    local since, inSum, outSum = now() - 86400, 0, 0
-    for _, e in ipairs(char.ledger) do
-        if e.t >= since then
-            if e.d > 0 then inSum = inSum + e.d else outSum = outSum - e.d end
-        end
-    end
-    print(("|cff66bbffWowahLedger|r: last 24 h: in %s, out %s. Recorded: %d gold changes, %d AH mails, %d AH actions. Saved on logout or /reload.")
-        :format(coins(inSum), coins(outSum), #char.ledger, #char.ahMail, #char.ahActions))
+    summary = summary or buildSummary()
+    summary:SetShown(not summary:IsShown())
 end
