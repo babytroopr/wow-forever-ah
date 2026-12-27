@@ -87,3 +87,10 @@ your target), the spell that opened it (Skinning, Mining, …), each item and th
 every item you receive through a chat message (loot, quest rewards and other pushed items,
 crafting) and which window was open, and the consumables you use and items you destroy. Per character, in the game's SavedVariables (`WowahLootDB`);
 `/wloot` shows the counts.
+
+## In-game addon: `addons/WowahItems`
+
+Asks the game about a list of item IDs and records each item's name, quality, category and vendor price,
+for items the API has no data for. Put the IDs in `ItemIDs.lua` (see the top of `WowahItems.lua`). It runs
+10 seconds after login; `/witems` shows the counts and `/witems retry` asks again about items the game
+didn't know. Data stays in the game's SavedVariables (`WowahItemsDB`).

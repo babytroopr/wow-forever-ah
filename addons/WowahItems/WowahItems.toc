@@ -1,0 +1,9 @@
+## Interface: 16001
+## Title: Wowah Items
+## Notes: Records the name, category and vendor price the game shows for a list of item IDs.
+## Author: babytroopr
+## Version: 0.1.0
+## SavedVariables: WowahItemsDB
+
+ItemIDs.lua
+WowahItems.lua
